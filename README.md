@@ -15,7 +15,7 @@ Comme `latex-template` et `ocourses/conventions`, en sous-module épinglé :
 
 ```bash
 git submodule add https://github.com/ocots/publish-tool publication
-git -C publication checkout v1.0.0
+git -C publication checkout vX.Y.Z   # la dernière version publiée
 ```
 
 Puis un lanceur `scripts/publier-etudiant`, qui garde les commandes habituelles :
