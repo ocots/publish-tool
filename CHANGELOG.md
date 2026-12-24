@@ -10,11 +10,13 @@ git -C publication describe --tags --always
 
 ---
 
-## Non publié
+## v1.2.1 — 2026-12-24
+
+Rien ne change pour un cours : ni la commande, ni `publication.toml`.
 
 ### Modifié
 
-- **Workflow de release** : il appelle l'action commune `ocots/agent-rules/actions/release@v0.2.0` au lieu de sa propre copie ; `notes-de-version` est retiré (sa copie prenait la section `v1.2.1-rc.1` pour `v1.2.1`). La procédure ne change pas.
+- **Workflow de release** : il appelle l'action commune `ocots/agent-rules/actions/release@v0.7.0` au lieu de sa propre copie ; `notes-de-version` est retiré (sa copie prenait la section `v1.2.1-rc.1` pour `v1.2.1`). La procédure ne change pas.
 
 - **README** : `ocots-conventions` s'appelle désormais `ocourses/conventions` (ocots/agent-rules#2).
 
@@ -25,6 +27,8 @@ git -C publication describe --tags --always
 - **Nom** : le dépôt s'appelle désormais `ocots/publish-tool` (c'était `ocots/ocots-publication`, et avant `ocourses/ocots-publication` ; les anciennes adresses redirigent). Le README donne la nouvelle adresse. La commande `publier-etudiant` et le dossier `publication/` des cours restent (ocots/agent-rules#2).
 
 ### Ajouté
+
+- **Règles communes** : `AGENTS.md` dit la langue du dépôt, le sous-module `rules/` apporte les règles de l'auteur, et la CI les vérifie.
 
 - **Licence** : MIT ([`LICENSE`](LICENSE)).
 
