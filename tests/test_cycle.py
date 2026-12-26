@@ -26,7 +26,9 @@ def sortie_git(depot, *args):
                           capture_output=True, text=True).stdout.strip()
 
 
-class Cycle(Base):
+class CycleBase(Base):
+    """Le faux `gh` et les outils, sans test : d'autres fichiers s'en servent."""
+
     def setUp(self):
         super().setUp()
         tmp = Path(self._tmp.name)
@@ -70,6 +72,8 @@ class Cycle(Base):
     def en_cours(self):
         return pe.branche_en_cours(self.cfg)
 
+
+class Cycle(CycleBase):
     # -- simuler et preparer ----------------------------------------------------
     def test_simuler_n_ecrit_rien(self):
         avant = sortie_git(self.etu, "rev-parse", "origin/main")
