@@ -10,7 +10,7 @@ git -C publication describe --tags --always
 
 ---
 
-## À venir
+## v1.3.0 — 2026-12-26
 
 ### Ajouté
 
