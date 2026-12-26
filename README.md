@@ -67,6 +67,23 @@ miroir = true
 publie aussi `site/socle/...` dans le dépôt étudiant ; celui-ci n'a pas besoin
 de cloner le sous-module.
 
+Un dossier **`construit = true`** est le produit d'une construction, que git
+ignore d'ordinaire : tous ses fichiers sont pris, même ignorés, moins ceux de
+`exclure`. En miroir, sa cible peut être la racine du dépôt étudiant :
+
+```toml
+[[dossier]]
+source = "out/publication"
+cible = "."
+miroir = true
+construit = true
+```
+
+Le script ne construit rien et ne juge pas le contenu : c'est au cours de
+reconstruire et de vérifier le dossier avant `simuler` et `preparer`, par exemple
+dans son lanceur. Les commandes suivantes n'ont plus besoin du dossier. Un lien
+symbolique ou un dossier `.git` dans un dossier construit est refusé.
+
 Avec **`miroir = true`**, le contenu de la cible devient exactement celui de la
 source : ce que la source n'a plus est supprimé de la cible, et listé sous
 « Supprimés ». Sans miroir, **rien n'est jamais supprimé**. Garde-fous :
@@ -75,8 +92,11 @@ source : ce que la source n'a plus est supprimé de la cible, et listé sous
 - il n'agit que si le dossier est sélectionné **en entier** (`preparer site` ou
   `'site/*'` oui, `'site/js/*'` non) ;
 - les fichiers d'autres entrées et ceux de `exclure` ne sont jamais supprimés ;
-- une cible vide, `.`, absolue, hors du dépôt ou dans `.git` est refusée, comme
-  une source vide.
+- une cible vide, absolue, hors du dépôt ou dans `.git` est refusée, comme une
+  source vide ; la racine (`.`) aussi, sauf pour un dossier construit en miroir.
+
+Le droit d'exécution d'un fichier est publié avec lui. Une description de PR trop
+longue pour GitHub est abrégée ; le message du commit garde la liste complète.
 
 ## Utilisation
 

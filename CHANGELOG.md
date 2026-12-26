@@ -10,6 +10,25 @@ git -C publication describe --tags --always
 
 ---
 
+## À venir
+
+### Ajouté
+
+- **`construit = true`** pour un `[[dossier]]` : le produit d'une construction, dont tous les fichiers sont pris, même ignorés par git. En miroir, sa cible peut être la racine du dépôt étudiant (`cible = "."`). Un lien symbolique ou un dossier `.git` y est refusé. Sans cette option, le choix des fichiers et des cibles ne change pas (ocourses/demo-course.dev#186).
+
+### Modifié
+
+- **Droit d'exécution** : il est publié avec le fichier. Un cours qui a des fichiers exécutables les verra une fois dans « Modifiés », même si leur contenu n'a pas changé.
+- `deployer`, `finaliser`, `etat` et `initialiser` ne lisent plus les dossiers sources : ils marchent même si une source a disparu depuis `preparer`.
+- Une description de PR trop longue pour GitHub est abrégée, les fichiers supprimés et modifiés en dernier ; le message du commit garde la liste complète.
+
+### Corrigé
+
+- Un miroir supprime aussi un fichier dont le nom a un accent ; la publication s'arrêtait.
+- À la suppression, un nom de fichier qui contient `*` ou `[` n'est plus lu comme un motif : il pouvait en emporter d'autres.
+
+---
+
 ## v1.2.1 — 2026-12-24
 
 Rien ne change pour un cours : ni la commande, ni `publication.toml`.

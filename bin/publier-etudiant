@@ -15,6 +15,11 @@ listé. Le miroir ne touche que sa cible, et seulement si le dossier est
 sélectionné en entier (un motif qui n'en prend qu'une partie ne supprime rien).
 Les sources d'un dossier sont les fichiers suivis par git ou non ignorés.
 
+Un dossier `construit = true` est le produit d'une construction, que git peut
+ignorer : tous ses fichiers sont pris. En miroir, sa cible peut être la racine
+du dépôt étudiant (`cible = "."`). Le construire et le vérifier avant simuler et
+preparer revient au cours ; les autres commandes n'en ont plus besoin.
+
 Le script vit dans le sous-module `publication/` des dépôts enseignants (voir
 README.md) et s'exécute depuis l'un d'eux. La publication se fait par étapes, sans jamais toucher au checkout du dépôt
 étudiant (tout se passe dans un worktree dédié) :
@@ -97,6 +102,11 @@ def empreinte(chemin: Path) -> str:
     return h.hexdigest()
 
 
+def executable(chemin: Path) -> bool:
+    """Le seul droit que git retient."""
+    return bool(chemin.stat().st_mode & 0o100)
+
+
 def taille(octets: int) -> str:
     if octets < 1024:
         return f"{octets} o"
@@ -115,6 +125,16 @@ class Dossier:
     cible: str
     miroir: bool = False
     exclure: tuple[str, ...] = ()
+    construit: bool = False    # produit d'une construction : git peut l'ignorer
+
+    def chemin(self, relatif: str) -> str:
+        """Chemin d'un fichier du dossier dans le dépôt étudiant."""
+        return relatif if self.cible == "." else f"{self.cible}/{relatif}"
+
+    def contient(self, cible: str) -> bool:
+        """`cible` est sous ce dossier et n'est pas exclu par lui."""
+        prefixe = self.chemin("")
+        return cible.startswith(prefixe) and not exclu(cible[len(prefixe):], self.exclure)
 
 
 @dataclass(frozen=True)
@@ -139,7 +159,9 @@ def chemin_relatif(racine: Path, valeur: str) -> Path:
     return (p if p.is_absolute() else racine / p).resolve()
 
 
-def lire_config(chemin: Path, depot_force: str | None) -> Config:
+def lire_config(chemin: Path, depot_force: str | None, commande: str = "preparer") -> Config:
+    """Lit publication.toml, et liste les fichiers des dossiers dont `commande` a besoin :
+    tous pour simuler et preparer, ceux qui ne sont pas construits pour vider, aucun sinon."""
     if not chemin.is_file():
         raise Erreur(f"configuration introuvable : {chemin}")
     with chemin.open("rb") as f:
@@ -177,25 +199,31 @@ def lire_config(chemin: Path, depot_force: str | None) -> Config:
             source, cible = e["source"], e["cible"]
         except KeyError as manque:
             raise Erreur(f"publication.toml : {cadre} sans {manque}") from None
-        if not isinstance(e.get("miroir", False), bool):
-            raise Erreur(f"publication.toml : {cadre} : miroir doit être true ou false")
+        for option in ("miroir", "construit"):
+            if not isinstance(e.get(option, False), bool):
+                raise Erreur(f"publication.toml : {cadre} : {option} doit être true ou false")
+        miroir, construit = e.get("miroir", False), e.get("construit", False)
         exclure = e.get("exclure", [])
         if not isinstance(exclure, list) or not all(isinstance(m, str) for m in exclure):
             raise Erreur(f"publication.toml : {cadre} : exclure doit être une liste de motifs")
-        d = Dossier(verifier_chemin(source, "source", cadre), verifier_chemin(cible, "cible", cadre),
-                    e.get("miroir", False), tuple(exclure))
+        d = Dossier(verifier_chemin(source, "source", cadre),
+                    verifier_chemin(cible, "cible", cadre, racine_admise=miroir and construit),
+                    miroir, tuple(exclure), construit)
         dossiers.append(d)
-        for relatif in fichiers_du_dossier(racine, d):
-            ajouter(Entree(f"{d.source}/{relatif}", f"{d.cible}/{relatif}", d))
-    if not entrees:
+        if commande in ("simuler", "preparer") or (commande == "vider" and not construit):
+            for relatif in fichiers_du_dossier(racine, d):
+                ajouter(Entree(f"{d.source}/{relatif}", d.chemin(relatif), d))
+    if not entrees and not dossiers:
         raise Erreur("publication.toml : aucune entrée [[fichier]] ni [[dossier]]")
     if not (depot / ".git").exists():
         raise Erreur(f"{depot} n'est pas un dépôt git (voir [depot] chemin ou --depot)")
     return Config(racine, depot, worktree, section.get("branche", "main"), entrees, dossiers)
 
 
-def verifier_chemin(valeur: str, role: str, cadre: str) -> str:
+def verifier_chemin(valeur: str, role: str, cadre: str, racine_admise: bool = False) -> str:
     """Refuse un chemin vide, absolu, qui sort du dépôt ou vise .git."""
+    if racine_admise and valeur == ".":
+        return valeur
     parties = Path(valeur).parts
     if (not valeur.strip() or Path(valeur).is_absolute() or ".." in parties
             or Path(valeur).as_posix() in (".", "") or parties[0] == ".git"):
@@ -212,19 +240,42 @@ def exclu(relatif: str, motifs: tuple[str, ...]) -> bool:
 
 
 def fichiers_du_dossier(racine: Path, d: Dossier) -> list[str]:
-    """Fichiers de la source, relatifs au dossier : suivis ou non ignorés, hors `exclure`."""
+    """Fichiers de la source, relatifs au dossier et hors `exclure` : suivis ou non ignorés,
+    ou tous si le dossier est construit."""
     base = racine / d.source
     if not base.is_dir():
-        raise Erreur(f"publication.toml : dossier source introuvable : {d.source}")
+        raise Erreur(f"publication.toml : dossier source introuvable : {d.source}"
+                     + (" (à construire d'abord)" if d.construit else ""))
     fichiers = set()
-    for chemin in fichiers_git(racine, d.source):
-        relatif = Path(chemin).relative_to(d.source).as_posix()
-        if (racine / chemin).is_file() and not exclu(relatif, d.exclure):
-            fichiers.add(relatif)
+    if d.construit:
+        fichiers.update(f for f in fichiers_construits(base, d) if not exclu(f, d.exclure))
+    else:
+        for chemin in fichiers_git(racine, d.source):
+            relatif = Path(chemin).relative_to(d.source).as_posix()
+            if (racine / chemin).is_file() and not exclu(relatif, d.exclure):
+                fichiers.add(relatif)
     if not fichiers:
         raise Erreur(f"publication.toml : le dossier source {d.source} est vide (hors exclure) : "
                      "refus de publier (et, en miroir, de tout supprimer)")
     return sorted(fichiers)
+
+
+def fichiers_construits(base: Path, d: Dossier) -> list[str]:
+    """Tous les fichiers d'un dossier construit. Un lien symbolique est refusé : il
+    publierait un fichier venu d'ailleurs ; un dossier .git aussi."""
+    if base.is_symlink():
+        raise Erreur(f"publication.toml : {d.source} est un lien symbolique : refus de publier")
+    fichiers = []
+    for chemin in sorted(base.rglob("*")):
+        relatif = chemin.relative_to(base).as_posix()
+        if chemin.is_symlink():
+            raise Erreur(f"{d.source}/{relatif} est un lien symbolique : refus de publier")
+        if chemin.name == ".git":
+            raise Erreur(f"{d.source}/{relatif} : un dépôt git dans un dossier construit : "
+                         "refus de publier")
+        if chemin.is_file():
+            fichiers.append(relatif)
+    return fichiers
 
 
 def fichiers_git(depot: Path, dossier: str = "") -> list[str]:
@@ -332,8 +383,7 @@ class Rapport:
 
 def fichiers_presents(depot: Path, ref: str) -> list[str]:
     """Fichiers suivis dans `ref` du dépôt étudiant."""
-    sortie = git(depot, "ls-tree", "-r", "--name-only", ref)
-    return sorted(sortie.splitlines()) if sortie else []
+    return sorted(filter(None, git(depot, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")))
 
 
 def origine(cfg: Config) -> str:
@@ -350,8 +400,7 @@ def miroir_a_vider(cfg: Config, choisies: list[Entree]) -> list[Dossier]:
 
 def dans_miroir(cible: str, miroirs: list[Dossier]) -> bool:
     """`cible` est sous un dossier miroir et n'est pas exclu par lui."""
-    return any(cible.startswith(d.cible + "/")
-               and not exclu(cible[len(d.cible) + 1:], d.exclure) for d in miroirs)
+    return any(d.contient(cible) for d in miroirs)
 
 
 def comparer(cfg: Config, choisies: list[Entree], arbre: Path, presents: list[str],
@@ -365,7 +414,12 @@ def comparer(cfg: Config, choisies: list[Entree], arbre: Path, presents: list[st
         raise Erreur("source(s) introuvable(s) dans le dépôt enseignant :\n  "
                      + "\n  ".join(manquantes))
     avertissements = []
-    sale = git(cfg.racine, "status", "--porcelain", "--", *[e.source for e in choisies])
+    construits = sorted({e.dossier.source for e in choisies if e.dossier and e.dossier.construit})
+    autres = [e.source for e in choisies if not (e.dossier and e.dossier.construit)]
+    if construits and git(cfg.racine, "status", "--porcelain"):
+        avertissements.append(f"{', '.join(construits)} est construit, et le dépôt enseignant a "
+                              "des modifications non commitées, publiées peut-être avec lui")
+    sale = git(cfg.racine, "status", "--porcelain", "--", *autres) if autres else ""
     if sale:
         avertissements.append(
             "sources non commitées dans le dépôt enseignant (publiées telles quelles) : "
@@ -379,11 +433,16 @@ def comparer(cfg: Config, choisies: list[Entree], arbre: Path, presents: list[st
             ajoutes.append(f"{e.cible} : {neuf[:7]} ({taille(src.stat().st_size)}), depuis {e.source}")
             continue
         ancien = empreinte(dst)
-        if ancien == neuf:
-            inchanges.append(e.cible)
+        changements = []
+        if ancien != neuf:
+            changements.append(f"{ancien[:7]} ({taille(dst.stat().st_size)}) -> "
+                               f"{neuf[:7]} ({taille(src.stat().st_size)})")
+        if executable(src) != executable(dst):
+            changements.append(f"droit d'exécution {'ajouté' if executable(src) else 'retiré'}")
+        if changements:
+            modifies.append(f"{e.cible} : {', '.join(changements)}, depuis {e.source}")
         else:
-            modifies.append(f"{e.cible} : {ancien[:7]} ({taille(dst.stat().st_size)}) -> "
-                            f"{neuf[:7]} ({taille(src.stat().st_size)}), depuis {e.source}")
+            inchanges.append(e.cible)
 
     ecrites = {e.cible for e in choisies}
     gerees = {e.cible for e in cfg.entrees}
@@ -408,6 +467,24 @@ def copier(cfg: Config, choisies: list[Entree], arbre: Path) -> None:
         dst = arbre / e.cible
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(cfg.racine / e.source, dst)
+        dst.chmod(0o755 if executable(cfg.racine / e.source) else 0o644)
+
+
+def supprimer(cfg: Config, chemins: list[str]) -> None:
+    """Retire ces fichiers du worktree ; un nom n'est jamais lu comme un motif."""
+    git(cfg.worktree, "--literal-pathspecs", "rm", "-r", "--quiet",
+        "--pathspec-from-file=-", "--pathspec-file-nul", entree="\0".join(chemins))
+
+
+def indexer(cfg: Config, choisies: list[Entree]) -> None:
+    """Indexe les fichiers copiés. Le .gitignore du dépôt étudiant n'écarte pas ceux d'un
+    dossier construit ; pour les autres, il arrête la publication."""
+    for construit in (False, True):
+        cibles = [e.cible for e in choisies
+                  if bool(e.dossier and e.dossier.construit) == construit]
+        if cibles:
+            git(cfg.worktree, "--literal-pathspecs", "add", *(["--force"] if construit else []),
+                "--pathspec-from-file=-", "--pathspec-file-nul", entree="\0".join(cibles))
 
 
 # ---------------------------------------------------------------------------
@@ -490,9 +567,9 @@ def cmd_preparer(cfg: Config, args: argparse.Namespace) -> int:
             raise Erreur("rien à publier : les fichiers sélectionnés sont déjà à jour.\n\n"
                          + rapport.texte())
         if rapport.supprimes:
-            git(cfg.worktree, "rm", "-r", "--quiet", "--", *rapport.supprimes)
+            supprimer(cfg, rapport.supprimes)
         copier(cfg, choisies, cfg.worktree)
-        git(cfg.worktree, "add", "--", *[e.cible for e in choisies])
+        indexer(cfg, choisies)
         git(cfg.worktree, "commit", "--quiet", "-F", "-",
             entree=rapport.titre() + "\n\n" + rapport.texte())
     except BaseException:
@@ -517,14 +594,16 @@ def cmd_vider(cfg: Config, args: argparse.Namespace) -> int:
             supprimes = list(presents)
         if not supprimes:
             raise Erreur("rien à supprimer : le dépôt étudiant est déjà vide.")
-        gerees = {e.cible for e in cfg.entrees}
+        construits = [d for d in cfg.dossiers if d.construit]    # dont la source n'est pas lue
+        gerees = {e.cible for e in cfg.entrees} | {c for c in presents
+                                                   if any(d.contient(c) for d in construits)}
         restants = [c for c in presents if c not in supprimes]
         rapport = Rapport(ajoutes=[], modifies=[], inchanges=[],
                           geres_non_selectionnes=[c for c in restants if c in gerees],
                           hors_config=[c for c in restants if c not in gerees],
                           avertissements=[], origine=origine(cfg), supprimes=supprimes,
                           action="retrait")
-        git(cfg.worktree, "rm", "-r", "--quiet", "--", *supprimes)
+        supprimer(cfg, supprimes)
         git(cfg.worktree, "commit", "--quiet", "-F", "-",
             entree=rapport.titre() + "\n\n" + rapport.texte())
     except BaseException:
@@ -555,16 +634,52 @@ def cmd_deployer(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+# GitHub refuse une description de plus de 65 536 caractères ; la marge est pour les accents
+LIMITE_DESCRIPTION = 60_000
+# ce que la relecture doit voir en entier aussi longtemps que possible
+BLOCS_A_GARDER = ("Supprimés", "Modifiés", "Avertissements")
+
+
 def rapport_markdown(texte: str) -> str:
-    """Le corps du commit (texte brut) mis en forme pour la description de PR."""
-    lignes = []
+    """Le corps du commit (texte brut) mis en forme pour la description de PR, abrégé
+    s'il est trop long : les fichiers supprimés et modifiés le sont en dernier."""
+    seuils = (500, 200, 100, 50, 20, 5, 0)
+    for autres, gardes in [(None, None), *((n, None) for n in seuils), *((0, n) for n in seuils)]:
+        corps = description(texte, autres, gardes)
+        if len(corps) <= LIMITE_DESCRIPTION:
+            break
+    return corps
+
+
+def description(texte: str, autres: int | None, gardes: int | None) -> str:
+    """La description, avec au plus `autres` éléments par bloc, `gardes` pour les blocs à
+    garder (None : tous)."""
+    lignes, seuil, coupes = [], None, 0
+
+    def clore() -> None:
+        nonlocal coupes
+        if coupes:
+            lignes.append(f"- … et {coupes} autres : voir le message du commit")
+        coupes = 0
+
+    vus = 0
     for l in texte.splitlines():
         if l.startswith("  "):
-            lignes.append("- " + l.strip())
-        elif l and not l.startswith("Source :"):
+            vus += 1
+            if seuil is None or vus <= seuil:
+                lignes.append("- " + l.strip())
+            else:
+                coupes += 1
+            continue
+        clore()
+        if l and not l.startswith("Source :"):
             lignes.append("### " + l)
+            vus, seuil = 0, gardes if l.startswith(BLOCS_A_GARDER) else autres
         else:
             lignes.append(l)
+    clore()
+    if autres is not None:
+        lignes.append("\nRapport abrégé : la liste complète est dans le message du commit.")
     return "\n".join(lignes).rstrip() + "\n\n_Généré par `scripts/publier-etudiant`._\n"
 
 
@@ -664,7 +779,7 @@ def main(argv: list[str] | None = None) -> int:
             config = args.config
         else:   # le dépôt enseignant est celui du répertoire courant
             config = Path(git(Path.cwd(), "rev-parse", "--show-toplevel")) / "publication.toml"
-        cfg = lire_config(config, args.depot)
+        cfg = lire_config(config, args.depot, args.commande)
         return commandes[args.commande](cfg, args)
     except Erreur as e:
         print(f"publier-etudiant : {e}", file=sys.stderr)
