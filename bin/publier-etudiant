@@ -71,7 +71,7 @@ from pathlib import Path
 # Utilitaires
 
 
-VERSION = "1.2.1"   # semver ; doit correspondre au tag vX.Y.Z et au CHANGELOG
+VERSION = "1.3.0"   # semver ; doit correspondre au tag vX.Y.Z et au CHANGELOG
 
 
 class Erreur(Exception):
